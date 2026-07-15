@@ -358,9 +358,9 @@ export default function Playground() {
       {/* ── LEFT SIDEBAR ───────────────────────────────────────────────── */}
       <aside className="sidebar">
         <div className="sidebar-header">
-          <div className="relative w-28 h-8 mb-2 flex-shrink-0">
+          <div className="relative w-20 h-2 mb-20 flex-shrink-0">
             <Image 
-              src="/brand/6play_main_logo_transparent.png" 
+              src="public/brand/6play_web_banner_transparent.png" s
               alt="6Play Logo" 
               fill 
               className="object-contain dark:invert"
