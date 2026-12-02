@@ -1,9 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import Dropdown, { DropdownItem } from "./Dropdown";
-import { getFreeKeys, executeCompletion } from "@/lib/api";
+import ClearStoredData from "./ClearStoredData";
+import { defaultModelFor, executeCompletion, providerNeedsKey } from "@/lib/api";
+import { useStorageValue, writeStorage } from "@/lib/browser-store";
+import { AI_OUTPUT_NOTICE } from "@/lib/notices";
 
 type Artifact = {
   id: string;
@@ -14,7 +18,6 @@ type Artifact = {
   outputType?: "text" | "image";
   status: "running" | "success" | "error";
   modelUsed: string;
-  keyMeta?: { budget: number; attemptsUsed: number } | null;
   runtime?: number;
 };
 
@@ -43,12 +46,36 @@ const MODES: DropdownItem[] = [
   { id: "CODE", label: "CODE" }
 ];
 
-const DEFAULT_PROVIDERS: DropdownItem[] = [
-  { id: "free", label: "FREE COMMUNITY", meta: "POOL" },
-  { id: "pollinations", label: "POLLINATIONS IMAGE", meta: "FREE" },
+const PROVIDERS: DropdownItem[] = [
+  { id: "openai", label: "OPENAI", meta: "API" },
   { id: "groq", label: "GROQ", meta: "API" },
-  { id: "openrouter", label: "OPENROUTER", meta: "API" }
+  { id: "openrouter", label: "OPENROUTER", meta: "API" },
+  { id: "pollinations", label: "POLLINATIONS IMAGE", meta: "IMAGE" },
 ];
+
+const KNOWN_PROVIDERS = new Set(PROVIDERS.map((item) => item.id));
+
+const IMAGE_MODELS: DropdownItem[] = [
+  { id: "flux", label: "FLUX", meta: "DEFAULT" },
+  { id: "turbo", label: "TURBO", meta: "FAST" },
+  { id: "sana", label: "SANA", meta: "ALT" },
+];
+
+function keyPlaceholder(provider: string): string {
+  if (provider === "groq") return "gsk_...";
+  if (provider === "openrouter") return "sk-or-...";
+  return "sk-...";
+}
+
+function parseArchive(raw: string): Artifact[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Artifact[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 const PRESETS = [
   {
@@ -72,16 +99,24 @@ const PRESETS = [
 ];
 
 export default function Playground() {
-  const [isClient, setIsClient] = useState(false);
   const [currentView, setCurrentView] = useState<"playground" | "presets" | "compare">("playground");
   
-  // Left: Settings & Meta
-  const [providers, setProviders] = useState(DEFAULT_PROVIDERS);
-  const [provider, setProvider] = useState("free");
-  const [apiKey, setApiKey] = useState("");
-  const [freeKeyCount, setFreeKeyCount] = useState<number | null>(null);
-  const [freeKeyError, setFreeKeyError] = useState("");
-  const [availableFreeModels, setAvailableFreeModels] = useState<DropdownItem[]>([]);
+  // Left: Settings & Meta. Stored values are read from localStorage so the
+  // server render and hydration agree, then the client snapshot fills in.
+  const storedProvider = useStorageValue("pp_provider");
+  const provider = KNOWN_PROVIDERS.has(storedProvider) ? storedProvider : "openai";
+  useEffect(() => {
+    if (storedProvider && !KNOWN_PROVIDERS.has(storedProvider)) {
+      writeStorage("pp_provider", "openai");
+    }
+  }, [storedProvider]);
+  const apiKey = useStorageValue("pp_key");
+  function setProvider(next: string) {
+    writeStorage("pp_provider", next);
+  }
+  function setApiKey(next: string) {
+    writeStorage("pp_key", next.trim() ? next.trim() : null);
+  }
 
   // Flicker state sequence
   const [statusMessage, setStatusMessage] = useState("STATUS: READY");
@@ -95,93 +130,25 @@ export default function Playground() {
   const [runState, setRunState] = useState<"idle" | "running" | "complete" | "error">("idle");
   
   // Right: Archive
-  const [archive, setArchive] = useState<Artifact[]>([]);
+  const archiveRaw = useStorageValue("pp_archive");
+  const archive = useMemo(() => parseArchive(archiveRaw), [archiveRaw]);
+  function setArchive(next: Artifact[] | ((prev: Artifact[]) => Artifact[])) {
+    const current = parseArchive(readArchive());
+    const resolved = typeof next === "function" ? next(current) : next;
+    writeStorage("pp_archive", resolved.length === 0 ? null : JSON.stringify(resolved));
+  }
+  function readArchive() {
+    return typeof window === "undefined" ? "" : localStorage.getItem("pp_archive") ?? "";
+  }
 
   // Compare Mode State
   const [comparePrompt, setComparePrompt] = useState("");
-  const [compareModel1, setCompareModel1] = useState("gemini-2.5-flash");
-  const [compareModel2, setCompareModel2] = useState("deepseek-chat");
+  const [compareModel1, setCompareModel1] = useState("flux");
+  const [compareModel2, setCompareModel2] = useState("sana");
   const [compareOutput1, setCompareOutput1] = useState<Artifact | null>(null);
   const [compareOutput2, setCompareOutput2] = useState<Artifact | null>(null);
 
-  // ── Initialization & Persistence ──────────────────────────────────
-  useEffect(() => {
-    setIsClient(true);
-    let initialProvider = localStorage.getItem("pp_provider") ?? "free";
-    setApiKey(localStorage.getItem("pp_key") ?? "");
-    
-    // Background check for free keys immediately on load
-    getFreeKeys().then((d) => {
-      if (d.keys && d.keys.length === 0) {
-        // Remove 'free' from selectable options
-        setProviders(prev => prev.filter(p => p.id !== "free"));
-        // If current provider is free, bump them to the next free option
-        if (initialProvider === "free" || provider === "free") {
-          initialProvider = "pollinations";
-          setProvider("pollinations");
-        }
-      } else if (d.keys && d.keys.length > 0) {
-        setFreeKeyCount(d.keys.length);
-      }
-    });
-
-    setProvider(initialProvider);
-
-    const savedArchive = localStorage.getItem("pp_archive");
-    if (savedArchive) {
-      try {
-        setArchive(JSON.parse(savedArchive));
-      } catch (e) {
-        console.error("Failed to parse archive", e);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!isClient) return;
-    localStorage.setItem("pp_provider", provider);
-    localStorage.setItem("pp_key", apiKey.trim());
-  }, [provider, apiKey, isClient]);
-
-  useEffect(() => {
-    if (!isClient) return;
-    localStorage.setItem("pp_archive", JSON.stringify(archive));
-  }, [archive, isClient]);
-
-  useEffect(() => {
-    if (provider === "pollinations") {
-      setFreeKeyCount(null);
-      setFreeKeyError("");
-      const imgModels = [
-        { id: "flux", label: "FLUX", meta: "DEFAULT" },
-        { id: "turbo", label: "TURBO", meta: "FAST" },
-        { id: "sana", label: "SANA", meta: "ALT" }
-      ];
-      setAvailableFreeModels(imgModels);
-      setCompareModel1("flux");
-      setCompareModel2("sana");
-      return;
-    }
-    
-    if (provider !== "free") return;
-    setFreeKeyCount(null);
-    setFreeKeyError("");
-    getFreeKeys().then((d) => {
-      if (d.error) setFreeKeyError(d.error);
-      else {
-        setFreeKeyCount(d.keys.length);
-        if (d.keys.length > 0) {
-          const unique = Array.from(new Set(d.keys.map((k: any) => k.model))) as string[];
-          const modelItems = unique.map(m => ({ id: m, label: m, meta: "FREE" }));
-          setAvailableFreeModels(modelItems);
-          if (modelItems.length >= 2) {
-            setCompareModel1(modelItems[0].id);
-            setCompareModel2(modelItems[1].id);
-          }
-        }
-      }
-    }).catch(() => setFreeKeyError("Could not reach key list"));
-  }, [provider]);
+  const missingKey = providerNeedsKey(provider) && !apiKey.trim();
 
   // ── UI Actions ─────────────────────────────────────────────────────
   function flashStatus(msg: string) {
@@ -247,7 +214,7 @@ export default function Playground() {
       output: "",
       outputType: provider === "pollinations" ? "image" : "text",
       status: "running",
-      modelUsed: forcedModel || (provider === "free" ? "AUTO" : (provider === "pollinations" ? "flux" : (provider === "groq" ? "llama3-8b-8192" : "meta-llama/llama-3-8b-instruct:free")))
+      modelUsed: forcedModel || defaultModelFor(provider),
     };
 
     try {
@@ -282,12 +249,12 @@ export default function Playground() {
         status: "success",
         output: res.output,
         modelUsed: res.model || initialArtifact.modelUsed,
-        keyMeta: res.keyMeta ?? null,
         runtime,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       const runtime = Number(((Date.now() - startTime) / 1000).toFixed(1));
-      return { ...initialArtifact, status: "error", output: err.message, runtime };
+      const message = err instanceof Error ? err.message : "Request failed";
+      return { ...initialArtifact, status: "error", output: message, runtime };
     }
   }
 
@@ -299,6 +266,7 @@ export default function Playground() {
       .join("\n\n");
 
     if (!userBlocks.trim() && !sysBlocks.trim()) return;
+    if (missingKey) return;
 
     setRunState("running");
     
@@ -323,7 +291,7 @@ export default function Playground() {
   }
 
   async function executeCompare() {
-    if (!comparePrompt.trim()) return;
+    if (!comparePrompt.trim() || missingKey) return;
 
     setCompareOutput1({
       id: "comp1", timestamp: "", prompt: comparePrompt, system: "", output: "", status: "running", modelUsed: compareModel1
@@ -332,9 +300,11 @@ export default function Playground() {
       id: "comp2", timestamp: "", prompt: comparePrompt, system: "", output: "", status: "running", modelUsed: compareModel2
     });
 
+    const model1 = provider === "pollinations" ? compareModel1 : undefined;
+    const model2 = provider === "pollinations" ? compareModel2 : undefined;
     const [res1, res2] = await Promise.all([
-      executeSinglePrompt(comparePrompt, "", compareModel1),
-      executeSinglePrompt(comparePrompt, "", compareModel2)
+      executeSinglePrompt(comparePrompt, "", model1),
+      executeSinglePrompt(comparePrompt, "", model2)
     ]);
 
     setCompareOutput1(res1);
@@ -349,23 +319,20 @@ export default function Playground() {
     flashStatus(`PRESET LOADED → ${preset.id}`);
   }
 
-  // Prevents hydration mismatch
-  if (!isClient) return null;
-
   return (
     <div className="app-shell">
       
       {/* ── LEFT SIDEBAR ───────────────────────────────────────────────── */}
       <aside className="sidebar">
         <div className="sidebar-header">
-          <div className="relative w-20 h-2 mb-20 flex-shrink-0">
-            <Image 
-              src="public/brand/6play_web_banner_transparent.png" s
-              alt="6Play Logo" 
-              fill 
-              className="object-contain dark:invert"
-            />
-          </div>
+          <Image
+            src="/brand/6play_web_banner_transparent.png"
+            alt="6Play Logo"
+            width={1600}
+            height={500}
+            className="brand-logo"
+            priority
+          />
           <div className="sidebar-meta">made by heo</div>
         </div>
 
@@ -374,6 +341,7 @@ export default function Playground() {
           <button className={`nav-link ${currentView === "playground" ? "active" : ""}`} onClick={() => setCurrentView("playground")}>PLAYGROUND</button>
           <button className={`nav-link ${currentView === "compare" ? "active" : ""}`} onClick={() => setCurrentView("compare")}>COMPARE</button>
           <button className={`nav-link ${currentView === "presets" ? "active" : ""}`} onClick={() => setCurrentView("presets")}>PRESETS</button>
+          <Link className="nav-link" href="/privacy">PRIVACY</Link>
         </div>
 
         <div className="sidebar-section">
@@ -384,34 +352,46 @@ export default function Playground() {
             <Dropdown 
               title="SELECT_PROVIDER" 
               value={provider} 
-              items={providers} 
+              items={PROVIDERS} 
               onChange={setProvider} 
             />
           </div>
 
-          {provider === "free" || provider === "pollinations" ? (
-            <div className="free-key-status">
-              {provider === "pollinations" ? (
-                <span style={{ color: "var(--text)" }}>STATUS: IMAGE ENGINE ONLINE</span>
-              ) : (
-                <>
-                  {freeKeyCount === null && !freeKeyError && <span style={{ color: "var(--text-muted)" }}>SYNCING...</span>}
-                  {freeKeyCount !== null && <span style={{ color: "var(--text)" }}>STATUS: {freeKeyCount} KEYS ONLINE</span>}
-                  {freeKeyError && <span style={{ color: "var(--danger)" }}>ERR: {freeKeyError}</span>}
-                </>
-              )}
+          {provider === "pollinations" ? (
+            <div className="provider-status">
+              <span style={{ color: "var(--text)" }}>STATUS: IMAGE ENGINE ONLINE</span>
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               <span className="label" style={{ fontSize: "9px" }}>API Key</span>
-              <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." className="mono" />
+              <input
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={keyPlaceholder(provider)}
+                className="mono"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              {missingKey && (
+                <p className="key-prompt">
+                  Add an API key to run this provider. Your key stays in this browser and is sent only to the provider you select.
+                </p>
+              )}
             </div>
           )}
+
+          <ClearStoredData />
         </div>
       </aside>
 
       {/* ── CENTER COMMAND ─────────────────────────────────────────────── */}
       <main className="command-center">
+        <section className="privacy-notice" role="note">
+          <span className="label">AI output & privacy</span>
+          <p>{AI_OUTPUT_NOTICE}</p>
+          <Link className="nav-link" href="/privacy">Privacy details</Link>
+        </section>
         
         {currentView === "playground" && (
           <>
@@ -459,7 +439,7 @@ export default function Playground() {
               <button 
                 className="btn btn-primary" 
                 onClick={executePlayground}
-                disabled={runState === "running"}
+                disabled={runState === "running" || missingKey}
               >
                 {runState === "idle" ? "[ RUN → ]" : runState === "running" ? "[ RUNNING... ]" : runState === "complete" ? "[ COMPLETE ]" : "[ ERROR ]"}
               </button>
@@ -527,8 +507,8 @@ export default function Playground() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px" }}>
               {/* SLOT 1 */}
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                {provider === "free" || provider === "pollinations" ? (
-                  <Dropdown title="SELECT_MODEL" value={compareModel1} items={availableFreeModels} onChange={setCompareModel1} />
+                {provider === "pollinations" ? (
+                  <Dropdown title="SELECT_MODEL" value={compareModel1} items={IMAGE_MODELS} onChange={setCompareModel1} />
                 ) : (
                   <span className="label">USING DEFAULT PROVIDER MODEL</span>
                 )}
@@ -554,8 +534,8 @@ export default function Playground() {
 
               {/* SLOT 2 */}
               <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                {provider === "free" || provider === "pollinations" ? (
-                  <Dropdown title="SELECT_MODEL" value={compareModel2} items={availableFreeModels} onChange={setCompareModel2} />
+                {provider === "pollinations" ? (
+                  <Dropdown title="SELECT_MODEL" value={compareModel2} items={IMAGE_MODELS} onChange={setCompareModel2} />
                 ) : (
                   <span className="label">USING DEFAULT PROVIDER MODEL</span>
                 )}
@@ -581,7 +561,7 @@ export default function Playground() {
             </div>
 
             <div>
-              <button className="btn btn-primary" onClick={executeCompare}>
+              <button className="btn btn-primary" onClick={executeCompare} disabled={missingKey}>
                 [ EXECUTE ALL → ]
               </button>
             </div>
@@ -626,21 +606,6 @@ export default function Playground() {
                   </div>
                 )}
               </div>
-
-              {art.keyMeta && (
-                <div className="artifact-meta" style={{ borderTop: "none", paddingTop: 0 }}>
-                  <div className="artifact-meta-item">
-                    <span className="label">BUDGET</span>
-                    <span className="mono">${art.keyMeta.budget}</span>
-                  </div>
-                  {art.keyMeta.attemptsUsed > 1 && (
-                    <div className="artifact-meta-item">
-                      <span className="label">RETRIES</span>
-                      <span className="mono">{art.keyMeta.attemptsUsed - 1}</span>
-                    </div>
-                  )}
-                </div>
-              )}
 
               <div className="artifact-content">
                 {art.status === "running" && <span style={{ color: "var(--text-muted)" }}>[ PROCESSING ]</span>}
