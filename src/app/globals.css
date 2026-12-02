@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
-
 :root {
   --bg: #F4F4F1;
   --bg-panel: #EFEFEA;
@@ -11,7 +9,7 @@
   --accent: #E2FF00; /* acid yellow for run status / selection */
   --accent-text: #000000;
   
-  --font-sans: 'Inter', sans-serif;
+  --font-sans: var(--font-inter), sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   
   /* The design lab brief demands NO rounded corners, no shadows */
@@ -70,6 +68,8 @@ body {
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
+  overflow-y: auto;
+  min-height: 0;
 }
 
 .sidebar-header {
@@ -202,6 +202,15 @@ input:focus, select:focus, textarea:focus {
   background: var(--accent);
   color: var(--accent-text);
   border-color: var(--accent);
+}
+
+.btn:disabled,
+.btn:disabled:hover {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--border-dark);
 }
 
 .btn-ghost {
@@ -413,10 +422,68 @@ input:focus, select:focus, textarea:focus {
   text-decoration: underline;
 }
 
-/* Free Key Sidebar Status */
-.free-key-status {
+.provider-status {
   margin-top: 8px;
   font-size: 11px;
+}
+
+.brand-logo {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 12px;
+}
+
+.key-prompt {
+  border: 1px solid var(--border-dark);
+  background: var(--accent);
+  color: var(--accent-text);
+  padding: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.privacy-notice {
+  border: 1px solid var(--border-dark);
+  background: var(--bg-card);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.privacy-notice p {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.privacy-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 48px 24px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.privacy-page h1 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.privacy-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--border-dark);
+  padding-top: 16px;
+}
+
+.privacy-section p {
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 /* Scrollbars */
@@ -430,5 +497,28 @@ input:focus, select:focus, textarea:focus {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 16px;
+}
+
+@media (max-width: 960px) {
+  .app-shell {
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  .command-center,
+  .archive-pane {
+    overflow: visible;
+  }
+
+  .archive-pane {
+    border-left: none;
+    border-top: 1px solid var(--border-dark);
+  }
+
+  .archive-feed {
+    overflow: visible;
+  }
 }
 
