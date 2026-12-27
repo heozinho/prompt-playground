@@ -14,3 +14,7 @@
 
 ## UI Changes
 - Run `$ui-polish` on all UI changes.
+
+## Docs & Verification MCPs
+- Use the **Context7 MCP** (`resolve-library-id` / `query-docs`) for up-to-date Next.js, React, and Tailwind CSS docs before guessing APIs.
+- Use the **Chrome DevTools MCP** to visually verify UI changes at desktop and mobile viewports (check console errors and horizontal overflow) before shipping.

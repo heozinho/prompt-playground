@@ -10,6 +10,18 @@ export const metadata: Metadata = {
   icons: {
     icon: "/brand/6play_favicon_transparent.png",
   },
+  openGraph: {
+    title: "Prompt Playground",
+    description: "Compare and test LLM prompts side by side",
+    type: "website",
+    images: [{ url: "/brand/6play_web_banner_transparent.png", alt: "Prompt Playground" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Prompt Playground",
+    description: "Compare and test LLM prompts side by side",
+    images: ["/brand/6play_web_banner_transparent.png"],
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
